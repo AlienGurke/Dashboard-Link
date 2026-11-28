@@ -75,13 +75,6 @@ export type DirHandle = any;
 
 export const canRemember = typeof (window as any).showDirectoryPicker === "function";
 
-/** the folder handles of a drop - must be asked for at once, before anything else waits */
-export function dropHandles(dt: DataTransfer): Promise<DirHandle[]> {
-  const items = Array.from(dt.items).filter((i) => i.kind === "file" && typeof (i as any).getAsFileSystemHandle === "function");
-  const ps: Promise<DirHandle>[] = items.map((i) => (i as any).getAsFileSystemHandle());
-  return Promise.all(ps).then((hs) => hs.filter((h) => h?.kind === "directory")).catch(() => []);
-}
-
 export async function pickFolder(): Promise<DirHandle | null> {
   try { return await (window as any).showDirectoryPicker({ id: "activity", mode: "read" }); }
   catch { return null; } // cancelled
@@ -106,4 +99,16 @@ export async function fromHandle(h: DirHandle): Promise<FolderFiles[]> {
   };
   await walk(h, h.name + "/", 0);
   return group(files);
+}
+
+/** the files put into the page by the emulator: path (inside "activity") -> base64 */
+export function fromEmbedded(files: Record<string, string>): FolderFiles[] {
+  const out: { path: string; data: ArrayBuffer }[] = [];
+  for (const [path, b64] of Object.entries(files)) {
+    const bin = atob(b64);
+    const u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    out.push({ path, data: u.buffer });
+  }
+  return group(out);
 }

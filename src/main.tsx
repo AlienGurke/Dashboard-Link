@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { addFolders, combine, onlySource } from "./data/dataset.ts";
 import type { FolderFiles } from "./data/dataset.ts";
 import { smdhLang, T } from "./i18n.ts";
-import { allowed, canRemember, dropHandles, fromDrop, fromFileList, fromHandle, pickFolder } from "./load.ts";
+import { allowed, canRemember, fromDrop, fromEmbedded, fromFileList, fromHandle, pickFolder } from "./load.ts";
 import type { DirHandle } from "./load.ts";
 import { forget, remember, remembered } from "./remember.ts";
 import { Classic } from "./views/Classic.tsx";
@@ -52,8 +52,11 @@ function App() {
     return load(async () => (await Promise.all(ok.map(fromHandle))).flat(), replace);
   };
 
-  // the folders of last time: shown at once when the browser still lets us read them
   useEffect(() => {
+    // opened from Azahar-Link / melonDS-Link ("Open dashboard"): the files are in the page
+    const embedded = (window as unknown as { __LINK_FILES__?: Record<string, string> }).__LINK_FILES__;
+    if (embedded) { load(async () => fromEmbedded(embedded)); return; }
+    // the folders of last time: shown at once when the browser still lets us read them
     remembered().then((list) => { setSaved(list); if (list.length) readSaved(list, false, true); });
   }, []);
 
@@ -62,11 +65,9 @@ function App() {
     setOver(false);
     const dt = e.dataTransfer;
     if (!dt) return;
-    const handles = canRemember ? dropHandles(dt) : Promise.resolve([]);
-    load(() => fromDrop(dt)).then(async (ok) => {
-      const hs = await handles;
-      if (ok && hs.length) setSaved(await remember(hs));
-    });
+    // (a dropped folder is not remembered: asking the browser for it shows dialogs, and for
+    // folders in AppData even an error - "Choose folder" remembers)
+    load(() => fromDrop(dt));
   };
   const choose = async () => {
     if (!canRemember) { dirInput.current?.click(); return; }
