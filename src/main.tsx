@@ -1,9 +1,11 @@
 import { render } from "preact";
-import { useMemo, useRef, useState } from "preact/hooks";
-import { combine, onlySource } from "./data/dataset.ts";
-import type { Dataset } from "./data/dataset.ts";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { addFolders, combine, onlySource } from "./data/dataset.ts";
+import type { FolderFiles } from "./data/dataset.ts";
 import { smdhLang, T } from "./i18n.ts";
-import { fromDrop, fromFileList } from "./load.ts";
+import { allowed, canRemember, dropHandles, fromDrop, fromFileList, fromHandle, pickFolder } from "./load.ts";
+import type { DirHandle } from "./load.ts";
+import { forget, remember, remembered } from "./remember.ts";
 import { Classic } from "./views/Classic.tsx";
 import { Overview } from "./views/Overview.tsx";
 import { Profile } from "./views/Profile.tsx";
@@ -12,7 +14,8 @@ import "./style.css";
 type View = "profile" | "classic" | "overview";
 
 function App() {
-  const [ds, setDs] = useState<Dataset | null>(null);
+  const [folders, setFolders] = useState<FolderFiles[]>([]);
+  const [saved, setSaved] = useState<DirHandle[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [view, setView] = useState<View>("profile");
@@ -22,22 +25,64 @@ function App() {
   const dirInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
 
-  const load = async (get: () => Promise<Awaited<ReturnType<typeof fromFileList>>>) => {
+  const ds = useMemo(() => (folders.length ? combine(folders, smdhLang) : null), [folders]);
+  const shown = useMemo(() => (ds ? onlySource(ds, source) : null), [ds, source]);
+
+  /** new folders come on top of what is there; `replace`: start again with these */
+  const load = async (get: () => Promise<FolderFiles[]>, replace = false): Promise<boolean> => {
     setBusy(true);
     setError("");
     try {
-      const folders = await get();
-      if (!folders.length) { setError(T.nothing); return; }
-      setDs(combine(folders, smdhLang));
-      setSource("");
+      const add = await get();
+      if (!add.length) { setError(T.nothing); return false; }
+      setFolders((have) => addFolders(replace ? [] : have, add));
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const shown = useMemo(() => (ds ? onlySource(ds, source) : null), [ds, source]);
+  const readSaved = async (list: DirHandle[], ask: boolean, replace: boolean) => {
+    const ok: DirHandle[] = [];
+    for (const h of list) if (await allowed(h, ask)) ok.push(h);
+    if (!ok.length) return false;
+    return load(async () => (await Promise.all(ok.map(fromHandle))).flat(), replace);
+  };
+
+  // the folders of last time: shown at once when the browser still lets us read them
+  useEffect(() => {
+    remembered().then((list) => { setSaved(list); if (list.length) readSaved(list, false, true); });
+  }, []);
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const handles = canRemember ? dropHandles(dt) : Promise.resolve([]);
+    load(() => fromDrop(dt)).then(async (ok) => {
+      const hs = await handles;
+      if (ok && hs.length) setSaved(await remember(hs));
+    });
+  };
+  const choose = async () => {
+    if (!canRemember) { dirInput.current?.click(); return; }
+    const h = await pickFolder();
+    if (h && (await load(() => fromHandle(h)))) setSaved(await remember([h]));
+  };
+  const clear = async () => { await forget(); setSaved([]); setFolders([]); setSource(""); };
+
+  const inputs = (
+    <>
+      <input ref={dirInput} type="file" hidden {...{ webkitdirectory: "" }} multiple
+        onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) load(() => fromFileList(f)); }} />
+      <input ref={zipInput} type="file" hidden accept=".zip"
+        onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) load(() => fromFileList(f)); }} />
+    </>
+  );
 
   if (!ds || !shown)
     return (
@@ -48,18 +93,16 @@ function App() {
           class={"dropzone" + (over ? " over" : "")}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }}
           onDragLeave={() => setOver(false)}
-          onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer) { const dt = e.dataTransfer; load(() => fromDrop(dt)); } }}
+          onDrop={onDrop}
         >
           <b>{busy ? T.reading : T.drop}</b>
           <span class="muted">{T.dropHint}</span>
           <div class="buttons">
-            <button onClick={() => dirInput.current?.click()}>{T.choose}</button>
+            {saved.length > 0 && <button onClick={() => readSaved(saved, true, true)}>{T.loadSaved(saved.length)}</button>}
+            <button onClick={choose}>{T.choose}</button>
             <button onClick={() => zipInput.current?.click()}>{T.chooseZip}</button>
           </div>
-          <input ref={dirInput} type="file" hidden {...{ webkitdirectory: "" }} multiple
-            onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) load(() => fromFileList(f)); }} />
-          <input ref={zipInput} type="file" hidden accept=".zip"
-            onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) load(() => fromFileList(f)); }} />
+          {inputs}
         </div>
         {error && <p class="error">{error}</p>}
         <p class="muted small">{T.privacy}</p>
@@ -67,7 +110,12 @@ function App() {
     );
 
   return (
-    <main>
+    <main
+      class={over ? "dropping" : ""}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={(e) => { if (!e.relatedTarget) setOver(false); }}
+      onDrop={onDrop}
+    >
       <header class="top">
         <h1>{T.title}</h1>
         <nav>
@@ -82,8 +130,18 @@ function App() {
           </select>
         )}
         <label class="small"><input type="checkbox" checked={system} onChange={(e) => setSystem((e.target as HTMLInputElement).checked)} /> {T.showSystem}</label>
-        <button class="link" onClick={() => setDs(null)}>{T.other}</button>
+        <span class="small">
+          {busy ? T.reading : (
+            <>
+              <button class="link" onClick={choose} title={T.addHint}>{T.add}</button>
+              {saved.length > 0 && <> · <button class="link" onClick={() => readSaved(saved, true, false)}>{T.refresh}</button></>}
+              {" · "}<button class="link" onClick={clear}>{T.clear}</button>
+            </>
+          )}
+        </span>
+        {inputs}
       </header>
+      {error && <p class="error">{error}</p>}
       {ds.notes.map((n) => <p class="note" key={n}>{T.noteLabel}: {n}</p>)}
       {view === "profile" && <Profile ds={shown} system={system} />}
       {view === "classic" && <Classic ds={shown} system={system} />}

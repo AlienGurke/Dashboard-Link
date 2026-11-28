@@ -124,3 +124,4 @@ td.rank { width: 28px; color: var(--muted); text-align: right; }
 .cell.l1 { background: #1e4a6b; } .cell.l2 { background: #2b6c9b; } .cell.l3 { background: #3b8ccb; } .cell.l4 { background: #6cbcf5; }
 .cell.out { background: transparent; }
 button.more { margin-top: 10px; }
+main.dropping { outline: 3px dashed var(--accent); outline-offset: -6px; }

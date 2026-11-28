@@ -7,7 +7,7 @@ import type { FolderFiles } from "./data/dataset.ts";
 const WANTED = /^(playhistory\.bin|pld\.dat|steps\.bin|idb\.dat|idbt\.dat|clock\.txt|console\.txt|pc\.txt|titles\.txt|azahar\.bin|melonds\.bin|[0-9a-f]{16}\.smdh)$/i;
 
 /** path -> data, for the files we read; grouped by the folder they are in */
-function group(files: { path: string; data: ArrayBuffer }[]): FolderFiles[] {
+export function group(files: { path: string; data: ArrayBuffer }[]): FolderFiles[] {
   const dirs = new Map<string, FolderFiles>();
   for (const f of files) {
     const parts = f.path.replace(/\\/g, "/").split("/");
@@ -66,4 +66,44 @@ export async function fromDrop(dt: DataTransfer): Promise<FolderFiles[]> {
     else if (WANTED.test(f.name)) all.push({ path: paths.get(f) ?? f.name, data: await f.arrayBuffer() });
   }
   return group(all);
+}
+
+// ------------------------------------------------------------------ folders the browser can read again (Chrome, Edge)
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type DirHandle = any;
+
+export const canRemember = typeof (window as any).showDirectoryPicker === "function";
+
+/** the folder handles of a drop - must be asked for at once, before anything else waits */
+export function dropHandles(dt: DataTransfer): Promise<DirHandle[]> {
+  const items = Array.from(dt.items).filter((i) => i.kind === "file" && typeof (i as any).getAsFileSystemHandle === "function");
+  const ps: Promise<DirHandle>[] = items.map((i) => (i as any).getAsFileSystemHandle());
+  return Promise.all(ps).then((hs) => hs.filter((h) => h?.kind === "directory")).catch(() => []);
+}
+
+export async function pickFolder(): Promise<DirHandle | null> {
+  try { return await (window as any).showDirectoryPicker({ id: "activity", mode: "read" }); }
+  catch { return null; } // cancelled
+}
+
+/** asks for reading again (needs a click); false when not allowed */
+export async function allowed(h: DirHandle, ask: boolean): Promise<boolean> {
+  try {
+    if ((await h.queryPermission({ mode: "read" })) === "granted") return true;
+    return ask && (await h.requestPermission({ mode: "read" })) === "granted";
+  } catch { return false; }
+}
+
+export async function fromHandle(h: DirHandle): Promise<FolderFiles[]> {
+  const files: { path: string; data: ArrayBuffer }[] = [];
+  const walk = async (dir: DirHandle, path: string, depth: number): Promise<void> => {
+    for await (const e of dir.values()) {
+      if (e.kind === "file") {
+        if (WANTED.test(e.name)) files.push({ path: path + e.name, data: await (await e.getFile()).arrayBuffer() });
+      } else if (depth < 4) await walk(e, path + e.name + "/", depth + 1);
+    }
+  };
+  await walk(h, h.name + "/", 0);
+  return group(files);
 }

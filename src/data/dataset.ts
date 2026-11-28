@@ -209,3 +209,20 @@ export function nowMinutes(d = new Date()): number {
 
 /** a Date showing the given local minutes (read its UTC fields) */
 export const asDate = (min: number) => new Date(Date.UTC(2000, 0, 1) + min * 60000);
+
+/** which console or PC a folder is from: the same one dropped again replaces the older copy */
+export function folderKey(f: FolderFiles): string {
+  if (f.has("playhistory.bin") || f.has("pld.dat")) {
+    const c = readConsole(txt(f.get("console.txt")) || "name=3DS");
+    return "3ds:" + (c.id || c.name);
+  }
+  const pc = readConsole(txt(f.get("pc.txt")) || "name=PC");
+  return "pc:" + (pc.id || pc.name);
+}
+
+/** the folders loaded so far plus new ones (a newer copy of the same one replaces it) */
+export function addFolders(have: FolderFiles[], add: FolderFiles[]): FolderFiles[] {
+  const out = new Map(have.map((f) => [folderKey(f), f] as const));
+  for (const f of add) out.set(folderKey(f), f);
+  return [...out.values()];
+}
