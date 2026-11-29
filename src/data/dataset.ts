@@ -33,6 +33,9 @@ export interface Dataset {
 
 const txt = (b: ArrayBuffer | undefined) => (b ? new TextDecoder().decode(b) : "");
 
+/** a session in Azahar-Link / melonDS-Link; with the 3DS connected it is the 3DS's play time */
+type PcSession = Session & { with3ds?: boolean; console?: string };
+
 type FolderResult = { sources: Source[]; sessions: Session[]; logSessions: Session[]; titles: Map<Tid, TitleInfo>; notes: string[] };
 
 /** %APPDATA%\3DS-Link\activity on a PC: one source per emulator */
@@ -46,7 +49,7 @@ export function readPcFolder(files: FolderFiles, lang: number): FolderResult {
     let logFrom = Infinity;
     try {
       for (const e of readPcActivity(buf, file)) {
-        const s: Session & { with3ds?: boolean } = { tid: e.tid, start: e.start, minutes: e.seconds / 60, launch: true, kind: "pc", source: id, with3ds: e.with3ds };
+        const s: PcSession = { tid: e.tid, start: e.start, minutes: e.seconds / 60, launch: true, kind: "pc", source: id, with3ds: e.with3ds, console: e.console };
         logFrom = Math.min(logFrom, e.start);
         r.sessions.push(s);
         r.logSessions.push(s);
@@ -149,11 +152,21 @@ export function combine(folders: FolderFiles[], lang: number): Dataset {
       if (!prev || prev.seen < v.seen) ds.titles.set(k, v);
     }
   }
-  // Played on the PC with the 3DS connected: when the 3DS logged the same game itself
-  // (Azahar-Link's "count on the 3DS"), that entry counts and the PC's is left out.
-  for (const s of pcSeen.values()) {
-    const with3ds = (s as Session & { with3ds?: boolean }).with3ds;
-    if (with3ds && ds.logSessions.some((l) => l.kind === "3ds" && l.tid === s.tid && Math.abs(l.start - s.start) <= 3)) continue;
+  // Played with the 3DS (the PC only ran the game): it is the 3DS's play time. When the 3DS
+  // logged the same game itself (Azahar-Link: "play time in the Activity Log"), that entry
+  // counts and the PC's is left out; else the PC's entry counts for that 3DS.
+  const consoles = ds.sources.filter((x) => !x.console.model.startsWith("PC"));
+  for (const s of pcSeen.values() as Iterable<PcSession>) {
+    if (s.with3ds) {
+      if (ds.logSessions.some((l) => l.kind === "3ds" && l.tid === s.tid && Math.abs(l.start - s.start) <= 3)) continue;
+      // which 3DS: the one noted (newer entries), else the only one there is
+      const id = s.console || (consoles.length === 1 ? consoles[0].console.id || consoles[0].console.name : "");
+      if (id) {
+        s.source = id;
+        if (!ds.sources.some((x) => (x.console.id || x.console.name) === id))
+          ds.sources.push({ console: { model: "3DS", id, name: "3DS" }, logFrom: Infinity, pldEnd: -Infinity, library: [], steps: [] });
+      }
+    }
     ds.sessions.push(s);
     ds.logSessions.push(s);
   }

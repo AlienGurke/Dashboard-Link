@@ -280,8 +280,10 @@ export interface PcEntry {
   /** minutes since 2000, the PC's local time */
   start: number;
   seconds: number;
-  /** a 3DS was connected (then the 3DS may have it in its own log too) */
+  /** played with the 3DS (connected the whole session): counts as the 3DS's play time */
   with3ds: boolean;
+  /** that 3DS (console id, 16 hex digits; "" = not known - entries of version 1) */
+  console: string;
 }
 
 /** azahar.bin / melonds.bin: "3DSLPCPL", version, entry size; 24-byte entries */
@@ -294,7 +296,9 @@ export function readPcActivity(buf: ArrayBuffer, file: string): PcEntry[] {
   for (let o = 16; o + size <= buf.byteLength; o += size) {
     const tid = tidAt(v, o, false);
     if (/^0+$/.test(tid)) continue;
-    out.push({ tid, start: Math.floor(v.getUint32(o + 8, true) / 60), seconds: v.getUint32(o + 12, true), with3ds: (v.getUint16(o + 20, true) & 1) !== 0 });
+    const console = size >= 32 ? tidAt(v, o + 24, false) : "";
+    out.push({ tid, start: Math.floor(v.getUint32(o + 8, true) / 60), seconds: v.getUint32(o + 12, true), with3ds: (v.getUint16(o + 20, true) & 1) !== 0,
+      console: /^0+$/.test(console) ? "" : console });
   }
   return out;
 }
