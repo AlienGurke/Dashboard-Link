@@ -1,7 +1,7 @@
 // Everything read from one or more activity folders, put together.
 
 import {
-  readClock, readConsole, readIconCache, readPcActivity, readSmdh, readPlayHistory, readPld, readSteps, readTitlesTxt,
+  readClock, readConsole, readDsBanner, readIconCache, readPcActivity, readSmdh, readPlayHistory, readPld, readSteps, readTitlesTxt,
 } from "./formats.ts";
 import type { ConsoleInfo, LibraryEntry, StepDay, Tid, TitleInfo } from "./formats.ts";
 import { correctTimes, sessionsFromHours, sessionsFromLog } from "./timeline.ts";
@@ -36,7 +36,7 @@ const txt = (b: ArrayBuffer | undefined) => (b ? new TextDecoder().decode(b) : "
 type FolderResult = { sources: Source[]; sessions: Session[]; logSessions: Session[]; titles: Map<Tid, TitleInfo>; notes: string[] };
 
 /** %APPDATA%\3DS-Link\activity on a PC: one source per emulator */
-export function readPcFolder(files: FolderFiles): FolderResult {
+export function readPcFolder(files: FolderFiles, lang: number): FolderResult {
   const r: FolderResult = { sources: [], sessions: [], logSessions: [], titles: new Map(), notes: [] };
   const pc = readConsole(txt(files.get("pc.txt")) || "name=PC");
   for (const [file, model] of [["azahar.bin", "Azahar"], ["melonds.bin", "melonDS"]] as const) {
@@ -57,6 +57,14 @@ export function readPcFolder(files: FolderFiles): FolderResult {
   // names of the games played there (no icons): only used when nothing better is known
   for (const [tid, name] of readTitlesTxt(txt(files.get("titles.txt"))))
     r.titles.set(tid, { tid, name, publisher: "", seen: -Infinity });
+  // their icons, kept by the emulator (icons/<title id>.smdh from Azahar, .bnr from melonDS)
+  for (const [file, buf] of files) {
+    const m = /^([0-9a-f]{16})\.(smdh|bnr)$/i.exec(file);
+    if (!m) continue;
+    const tid = m[1].toUpperCase();
+    const info = m[2].toLowerCase() === "smdh" ? readSmdh(tid, buf, lang) : readDsBanner(tid, buf, lang);
+    if (info) r.titles.set(tid, { ...info, seen: -1 });
+  }
   return r;
 }
 
@@ -113,7 +121,7 @@ export function combine(folders: FolderFiles[], lang: number): Dataset {
   const pcSeen = new Map<string, Session>();
   for (const f of folders) {
     if (!f.has("playhistory.bin") && !f.has("pld.dat")) {
-      const r = readPcFolder(f);
+      const r = readPcFolder(f, lang);
       ds.notes.push(...r.notes);
       for (const src of r.sources) if (!ds.sources.some((x) => x.console.id === src.console.id)) ds.sources.push(src);
       // the same PC folder twice (e.g. a copy): every session once (PC + emulator + start)
@@ -123,7 +131,12 @@ export function combine(folders: FolderFiles[], lang: number): Dataset {
         if (!prev) pcSeen.set(key, s);
         else if (s.minutes > prev.minutes) prev.minutes = s.minutes;
       }
-      for (const [k, v] of r.titles) if (!ds.titles.has(k)) ds.titles.set(k, v);
+      // the 3DS's names and icons come first; the PC's fill in what it lacks, and an icon
+      // where there is only a name
+      for (const [k, v] of r.titles) {
+        const prev = ds.titles.get(k);
+        if (!prev || (!prev.icon && v.icon) || prev.seen < v.seen) ds.titles.set(k, prev && !v.icon ? prev : v);
+      }
       continue;
     }
     const r = readFolder(f, lang);

@@ -169,6 +169,22 @@ export function readSmdh(tid: Tid, buf: ArrayBuffer, lang: number): TitleInfo | 
   return { tid, name, publisher, icon: decodeIcon(b.subarray(0x24c0, 0x24c0 + 0x1200)), iconSize: 48, seen: 0 };
 }
 
+/** a DS game's banner (melonDS-Link, icons/<title id>.bnr): icon 0x20, palette 0x220,
+ *  titles from 0x240 ("Title\nSubtitle\nPublisher", Japanese, English, French, German...) */
+export function readDsBanner(tid: Tid, buf: ArrayBuffer, lang: number): TitleInfo | null {
+  if (buf.byteLength < 0x840) return null;
+  const b = new Uint8Array(buf);
+  let name = "", publisher = "";
+  for (const l of [lang, 1, 0, 2, 3, 4, 5]) {
+    const lines = utf16(b, 0x240 + l * 0x100, 0x100).split("\n").map((x) => x.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    name = lines.length > 2 ? lines.slice(0, -1).join(" – ") : lines[0];
+    publisher = lines.length > 1 ? lines[lines.length - 1] : "";
+    break;
+  }
+  return { tid, name, publisher, icon: decodeDsIcon(b.subarray(0x20, 0x220), b.subarray(0x220, 0x240)), iconSize: 32, seen: -1 };
+}
+
 function utf16(b: Uint8Array, start: number, bytes: number): string {
   let s = "";
   for (let i = start; i < start + bytes; i += 2) {

@@ -4,7 +4,7 @@
 import { unzipSync } from "fflate";
 import type { FolderFiles } from "./data/dataset.ts";
 
-const WANTED = /^(playhistory\.bin|pld\.dat|steps\.bin|idb\.dat|idbt\.dat|clock\.txt|console\.txt|pc\.txt|titles\.txt|azahar\.bin|melonds\.bin|[0-9a-f]{16}\.smdh)$/i;
+const WANTED = /^(playhistory\.bin|pld\.dat|steps\.bin|idb\.dat|idbt\.dat|clock\.txt|console\.txt|pc\.txt|titles\.txt|azahar\.bin|melonds\.bin|[0-9a-f]{16}\.(?:smdh|bnr))$/i;
 
 /** path -> data, for the files we read; grouped by the folder they are in */
 export function group(files: { path: string; data: ArrayBuffer }[]): FolderFiles[] {
@@ -14,7 +14,7 @@ export function group(files: { path: string; data: ArrayBuffer }[]): FolderFiles
     const name = parts.pop()!.toLowerCase();
     if (!WANTED.test(name)) continue;
     // icons/<title id>.smdh belong to the activity folder above them
-    if (name.endsWith(".smdh") && parts[parts.length - 1]?.toLowerCase() === "icons") parts.pop();
+    if ((name.endsWith(".smdh") || name.endsWith(".bnr")) && parts[parts.length - 1]?.toLowerCase() === "icons") parts.pop();
     const dir = parts.join("/");
     if (!dirs.has(dir)) dirs.set(dir, new Map());
     dirs.get(dir)!.set(name, f.data);
